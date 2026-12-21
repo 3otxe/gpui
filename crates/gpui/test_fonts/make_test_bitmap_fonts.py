@@ -123,12 +123,23 @@ def add_sbix(font):
     sbix.strikes = {PPEM: strike}
 
 
-def build(family, add_images):
+def box():
+    """The extent of the image. Core Text measures `sbix` glyphs by their outline."""
+    pen = TTGlyphPen(None)
+    pen.moveTo((0, 0))
+    for corner in [(0, UPEM), (UPEM, UPEM), (UPEM, 0)]:
+        pen.lineTo(corner)
+    pen.closePath()
+    return pen.glyph()
+
+
+def build(family, add_images, outline):
     builder = FontBuilder(UPEM, isTTF=True)
     glyphs = [".notdef", "A", "space"]
     builder.setupGlyphOrder(glyphs)
     builder.setupCharacterMap({0x41: "A", 0x6D: "space"})
-    builder.setupGlyf({name: TTGlyphPen(None).glyph() for name in glyphs})
+    empty = TTGlyphPen(None).glyph()
+    builder.setupGlyf({".notdef": empty, "A": outline or empty, "space": empty})
     builder.setupHorizontalMetrics({name: (UPEM, 0) for name in glyphs})
     builder.setupHorizontalHeader(ascent=800, descent=-200)
     builder.setupNameTable(
@@ -153,9 +164,9 @@ def build(family, add_images):
 
 
 def main():
-    build("GpuiTestCbdt", add_cbdt)
-    build("GpuiTestCbdtRaw", add_raw_cbdt)
-    build("GpuiTestSbix", add_sbix)
+    build("GpuiTestCbdt", add_cbdt, outline=None)
+    build("GpuiTestCbdtRaw", add_raw_cbdt, outline=None)
+    build("GpuiTestSbix", add_sbix, outline=box())
 
 
 if __name__ == "__main__":

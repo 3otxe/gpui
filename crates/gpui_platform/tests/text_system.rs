@@ -1936,13 +1936,19 @@ fn colr_v1_glyphs_are_drawn() -> Result<()> {
 #[test]
 fn bitmap_glyphs_are_drawn_in_color() -> Result<()> {
     let text_system = gpui_platform::current_text_system();
-    text_system.add_fonts(vec![
-        Cow::Borrowed(CBDT_FONT),
-        Cow::Borrowed(CBDT_RAW_FONT),
-        Cow::Borrowed(SBIX_FONT),
-    ])?;
+    let mut fonts = vec![("GpuiTestSbix", SBIX_FONT)];
+    // Core Text doesn't draw `CBDT` images.
+    if cfg!(not(target_os = "macos")) {
+        fonts.push(("GpuiTestCbdt", CBDT_FONT));
+    }
+    // On Linux, swash swaps red and blue in uncompressed images. See
+    // <https://github.com/dfrg/swash/pull/165>.
+    if cfg!(target_os = "windows") {
+        fonts.push(("GpuiTestCbdtRaw", CBDT_RAW_FONT));
+    }
+    text_system.add_fonts(fonts.iter().map(|(_, data)| Cow::Borrowed(*data)).collect())?;
     let near = |actual: i32, expected: i32| (actual - expected).abs() <= 1;
-    for family in ["GpuiTestCbdt", "GpuiTestCbdtRaw", "GpuiTestSbix"] {
+    for (family, _) in fonts {
         let font_id = text_system.font_id(&font(family))?;
         // Smaller than the images, at their own sizes, and larger.
         for em in [14, 20, 100, 160] {
@@ -1969,29 +1975,29 @@ fn bitmap_glyphs_are_drawn_in_color() -> Result<()> {
                 dilation: 0,
             };
             let bounds = text_system.glyph_raster_bounds(&params)?;
+            // Core Text's bounds have a pixel to spare on each side.
+            let (left, top) = (bounds.left().0, bounds.top().0);
             assert!(
-                near(bounds.origin.x.0, 0)
-                    && near(bounds.origin.y.0, -em)
-                    && near(bounds.size.width.0, em)
-                    && near(bounds.size.height.0, em),
+                near(left, 0)
+                    && near(top, -em)
+                    && near(bounds.right().0, em)
+                    && near(bounds.bottom().0, 0),
                 "{family} at {em}px fills the em above the baseline, got {bounds:?}"
             );
 
             let (size, pixels) = text_system.rasterize_glyph(&params, bounds)?;
             let (width, height) = (size.width.0 as usize, size.height.0 as usize);
             assert_eq!(pixels.len(), width * height * 4);
-            // BGRA with straight alpha.
-            for (row, expected) in [
-                (height / 4, [0, 0, 255, 255]),
-                (height * 3 / 4, [255, 0, 0, 128]),
-            ] {
-                let actual = &pixels[(row * width + width / 2) * 4..][..4];
+            // BGRA with straight alpha, in the middle of each half of the image.
+            for (y, expected) in [(-em * 3 / 4, [0, 0, 255, 255]), (-em / 4, [255, 0, 0, 128])] {
+                let index = (y - top) as usize * width + (em / 2 - left) as usize;
+                let actual = &pixels[index * 4..][..4];
                 assert!(
                     actual
                         .iter()
                         .zip(expected)
                         .all(|(&actual, expected)| near(actual.into(), expected)),
-                    "{family} at {em}px is {actual:?} in row {row}, expected {expected:?}"
+                    "{family} at {em}px is {actual:?} at y {y}, expected {expected:?}"
                 );
             }
         }
