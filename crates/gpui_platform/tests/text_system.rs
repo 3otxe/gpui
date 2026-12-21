@@ -34,6 +34,11 @@ const FEATURES_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestFeatu
 const COLOR_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestColor.ttf");
 /// Covers "A" with a COLRv1 color glyph that also has a plain outline.
 const COLOR_V1_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestColorV1.ttf");
+/// Each covers "A" with a color bitmap that fills the em above the baseline: opaque red above
+/// half-transparent blue. See `crates/gpui/test_fonts/make_test_bitmap_fonts.py`.
+const CBDT_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestCbdt.ttf");
+const CBDT_RAW_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestCbdtRaw.ttf");
+const SBIX_FONT: &[u8] = include_bytes!("../../gpui/test_fonts/GpuiTestSbix.ttf");
 /// Both faces cover "m" and "y", with a different glyph ID for "y"; only Bold covers "x".
 const FALLBACK_REGULAR: &[u8] =
     include_bytes!("../../gpui/test_fonts/GpuiTestFallback-Regular.ttf");
@@ -1925,6 +1930,72 @@ fn colr_v1_glyphs_are_drawn() -> Result<()> {
         size.width.0 as usize * size.height.0 as usize * bytes_per_pixel
     );
     assert!(pixels.iter().any(|&byte| byte > 0), "the glyph is drawn");
+    Ok(())
+}
+
+#[test]
+fn bitmap_glyphs_are_drawn_in_color() -> Result<()> {
+    let text_system = gpui_platform::current_text_system();
+    text_system.add_fonts(vec![
+        Cow::Borrowed(CBDT_FONT),
+        Cow::Borrowed(CBDT_RAW_FONT),
+        Cow::Borrowed(SBIX_FONT),
+    ])?;
+    let near = |actual: i32, expected: i32| (actual - expected).abs() <= 1;
+    for family in ["GpuiTestCbdt", "GpuiTestCbdtRaw", "GpuiTestSbix"] {
+        let font_id = text_system.font_id(&font(family))?;
+        // Smaller than the images, at their own sizes, and larger.
+        for em in [14, 20, 100, 160] {
+            let font_size = px(em as f32);
+            let layout = text_system.layout_line("A", font_size, &[FontRun { font_id, len: 1 }]);
+            let glyphs = layout
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .collect::<Vec<_>>();
+            let [glyph] = glyphs[..] else {
+                anyhow::bail!("expected one glyph for \"A\" in {family}, got {glyphs:?}");
+            };
+            assert!(glyph.is_emoji, "{family} draws \"A\" in color");
+
+            let params = RenderGlyphParams {
+                font_id,
+                glyph_id: glyph.id,
+                font_size,
+                subpixel_variant: Default::default(),
+                scale_factor: 1.,
+                is_emoji: true,
+                subpixel_rendering: false,
+                dilation: 0,
+            };
+            let bounds = text_system.glyph_raster_bounds(&params)?;
+            assert!(
+                near(bounds.origin.x.0, 0)
+                    && near(bounds.origin.y.0, -em)
+                    && near(bounds.size.width.0, em)
+                    && near(bounds.size.height.0, em),
+                "{family} at {em}px fills the em above the baseline, got {bounds:?}"
+            );
+
+            let (size, pixels) = text_system.rasterize_glyph(&params, bounds)?;
+            let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+            assert_eq!(pixels.len(), width * height * 4);
+            // BGRA with straight alpha.
+            for (row, expected) in [
+                (height / 4, [0, 0, 255, 255]),
+                (height * 3 / 4, [255, 0, 0, 128]),
+            ] {
+                let actual = &pixels[(row * width + width / 2) * 4..][..4];
+                assert!(
+                    actual
+                        .iter()
+                        .zip(expected)
+                        .all(|(&actual, expected)| near(actual.into(), expected)),
+                    "{family} at {em}px is {actual:?} in row {row}, expected {expected:?}"
+                );
+            }
+        }
+    }
     Ok(())
 }
 
