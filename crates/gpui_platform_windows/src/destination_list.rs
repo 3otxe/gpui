@@ -4,7 +4,7 @@ use itertools::Itertools;
 use smallvec::SmallVec;
 use windows::{
     Win32::{
-        Foundation::PROPERTYKEY,
+        Foundation::{E_ACCESSDENIED, PROPERTYKEY},
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, StructuredStorage::PROPVARIANT},
         UI::{
             Controls::INFOTIPSIZE,
@@ -194,7 +194,14 @@ fn add_recent_folders(
         }
 
         if tasks.GetCount().unwrap_or(0) > 0 {
-            list.AppendCategory(&HSTRING::from("Recent Folders"), &tasks)?;
+            match list.AppendCategory(&HSTRING::from("Recent Folders"), &tasks) {
+                // Windows refuses custom categories while recent items are turned off by the user
+                // or by policy, but still accepts tasks.
+                Err(error) if error.code() == E_ACCESSDENIED => {
+                    log::debug!("Windows doesn't allow recent folders in the jump list: {error}");
+                }
+                result => result?,
+            }
         }
         Ok(())
     }
@@ -231,7 +238,7 @@ mod tests {
     use smallvec::smallvec;
     use windows::{
         Win32::{
-            Foundation::{E_ACCESSDENIED, E_FAIL, E_NOTIMPL},
+            Foundation::{E_FAIL, E_NOTIMPL},
             System::Com::COINIT_MULTITHREADED,
             UI::Shell::{ICustomDestinationList_Impl, KNOWNDESTCATEGORY},
         },
