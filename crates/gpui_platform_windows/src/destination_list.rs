@@ -22,6 +22,8 @@ use windows::{
 use gpui::{Action, BackgroundExecutor, MenuItem, SharedString, Task};
 use gpui_util::ResultExt;
 
+use crate::platform::encode_arguments;
+
 #[derive(Default)]
 pub(crate) struct JumpList {
     actions: Vec<Box<dyn Action>>,
@@ -158,12 +160,7 @@ fn add_recent_folders(
             CoCreateInstance(&EnumerableObjectCollection, None, CLSCTX_INPROC_SERVER)?;
 
         for folder_path in entries.iter().filter(|path| !removed.contains(path)) {
-            let argument = HSTRING::from(
-                folder_path
-                    .iter()
-                    .map(|path| format!("\"{}\"", path.display()))
-                    .join(" "),
-            );
+            let argument = HSTRING::from(encode_arguments(folder_path));
 
             let description = HSTRING::from(
                 folder_path
